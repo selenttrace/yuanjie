@@ -20,6 +20,26 @@ import {
   C_LINE, C_PLUM, C_RED_BOTTOM, C_RED_MID, C_RED_TOP, C_SUB, C_SYS, C_TEAL, C_TEXT, C_YANG
 } from '../common/Theme';
 
+/** 数值变化飘字：选择或战斗结算后短暂浮起展示的增减量 */
+interface Floater {
+  id: number;
+  label: string;
+  delta: number;
+}
+
+/** 待展示的数值增减量（尚未生成 id） */
+interface FloaterDelta {
+  label: string;
+  delta: number;
+}
+
+/** 结局图鉴条目 */
+interface EndingGalleryItem {
+  kind: string;
+  name: string;
+  desc: string;
+}
+
 /** 逐字显示节奏：每 14ms 推进 2 个字符，约每秒 140 字 */
 const TYPE_INTERVAL: number = 14;
 const TYPE_STEP: number = 2;
@@ -47,6 +67,10 @@ struct Index {
   @State bgmOn: boolean = true;
   /** 环境音 / 配音开关 */
   @State sfxOn: boolean = true;
+  /** 数值变化飘字列表 */
+  @State floaters: Floater[] = [];
+  /** 跨周目已解锁的结局 */
+  @State unlockedEndings: string[] = [];
 
   private started: boolean = false;
   private saveMgr: SaveManager = new SaveManager();
@@ -56,6 +80,7 @@ struct Index {
   private bgmPlayer: media.AVPlayer | null = null;
   private ambientPlayer: media.AVPlayer | null = null;
   private voicePlayer: media.AVPlayer | null = null;
+  private floaterSeq: number = 0;
 
   aboutToAppear(): void {
     this.initGame();
@@ -90,10 +115,12 @@ struct Index {
       const host = this.getUIContext().getHostContext();
       if (host !== undefined) {
         await this.saveMgr.init(host as common.UIAbilityContext);
+        this.unlockedEndings = await this.saveMgr.loadUnlockedEndings();
         const saved = await this.saveMgr.load();
         if (saved !== null) {
           this.state = saved;
           this.node = requireNode(saved.nodeId);
+          this.markEndingUnlocked();
           this.saveAvailable = true;
           this.saveSummary = this.summaryOf(saved);
           this.started = true;
@@ -181,7 +208,13 @@ struct Index {
     if (this.node.endingKind.length > 0) {
       return;
     }
+    const before: GameState = this.state;
     const nextState: GameState = applyChoice(this.state, choice, this.node.title);
+    const deltas: FloaterDelta[] = [
+      { label: '文明根基', delta: nextState.resource - before.resource },
+      { label: '虚拟人口', delta: nextState.population - before.population }
+    ];
+    this.pushFloaters(deltas);
     let nextId: string = choice.nextId;
 
     if (nextId === 'BATTLE') {
@@ -205,6 +238,7 @@ struct Index {
     nextState.nodeId = nextId;
     this.state = nextState;
     this.node = requireNode(nextId);
+    this.markEndingUnlocked();
     this.startTyping();
     this.saveSummary = this.summaryOf(nextState);
     this.flashSaveTip();
@@ -232,7 +266,13 @@ struct Index {
       result.resourceDelta, result.populationDelta, next.resource, next.population));
 
     this.state = next;
+    const battleDeltas: FloaterDelta[] = [
+      { label: '文明根基', delta: result.resourceDelta },
+      { label: '虚拟人口', delta: result.populationDelta }
+    ];
+    this.pushFloaters(battleDeltas);
     this.node = requireNode(targetId);
+    this.markEndingUnlocked();
     this.screen = 'game';
     this.startTyping();
     this.saveAvailable = true;
@@ -250,6 +290,51 @@ struct Index {
       this.saveTip = '';
       this.tipTimer = -1;
     }, 1400);
+  }
+
+  /** 生成数值飘字，1.2s 后自动消失 */
+  private pushFloaters(diffs: FloaterDelta[]): void {
+    const added: Floater[] = [];
+    for (const d of diffs) {
+      if (d.delta === 0) {
+        continue;
+      }
+      added.push({ id: this.floaterSeq++, label: d.label, delta: d.delta });
+    }
+    if (added.length === 0) {
+      return;
+    }
+    this.floaters = this.floaters.concat(added);
+    setTimeout(() => {
+      this.floaters = this.floaters.filter(f => !added.some(a => a.id === f.id));
+    }, 1200);
+  }
+
+  /** 进入结局节点时记录解锁（跨周目保留） */
+  private markEndingUnlocked(): void {
+    const kind: string = this.node.endingKind;
+    if (kind.length > 0 && this.unlockedEndings.indexOf(kind) < 0) {
+      this.unlockedEndings = this.unlockedEndings.concat([kind]);
+      this.saveMgr.addUnlockedEnding(kind).catch(() => {});
+    }
+  }
+
+  /** 某结局是否已解锁 */
+  private isEndingUnlocked(kind: string): boolean {
+    return this.unlockedEndings.indexOf(kind) >= 0;
+  }
+
+  /** 六种结局的图鉴条目 */
+  private endingGalleryList(): EndingGalleryItem[] {
+    const list: EndingGalleryItem[] = [
+      { kind: 'alienation', name: '守护者的异化', desc: '黑红。人与树根逐渐融合，幸存者举着熏黑的木牌。' },
+      { kind: 'wipe', name: '文明断代', desc: '灰白。空城、枯树，喊了两次集合，无人应声。' },
+      { kind: 'redeem', name: '人类值得被救赎', desc: '金色。墙缝里透出一点新绿，木鸟终于削完。' },
+      { kind: 'true', name: '最后的守护者', desc: '深绿微金。树倒了，你记得他们。' },
+      { kind: 'cut', name: '人类的黎明', desc: '砍倒神树，把未来还给他们。' },
+      { kind: 'guard', name: '树神的守望', desc: '继续守护神树，代价是与你为敌的人。' }
+    ];
+    return list;
   }
 
   private async restart(): Promise<void> {
@@ -656,6 +741,24 @@ struct Index {
         this.battleScreen()
       } else {
         this.gameView()
+      }
+
+      // 数值变化飘字层（仅游戏进行中，短暂浮起后消失）
+      if (this.screen === 'game' && this.floaters.length > 0) {
+        Column({ space: 6 }) {
+          ForEach(this.floaters, (f: Floater) => {
+            Text(`${f.label} ${f.delta > 0 ? '+' : ''}${f.delta}`)
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(f.delta > 0 ? C_TEAL : C_EMBER_TEXT)
+              .transition(TransitionEffect.OPACITY
+                .combine(TransitionEffect.translate({ y: 24 }))
+                .animation({ duration: 500, curve: Curve.EaseOut }))
+          }, (f: Floater) => f.id.toString())
+        }
+        .alignItems(HorizontalAlign.End)
+        .position({ right: 24, top: 52 })
+        .hitTestBehavior(HitTestMode.Transparent)
       }
 
       if (this.showArchive) {
@@ -1464,6 +1567,7 @@ struct Index {
           this.tabChip('人物档案', 3)
           this.tabChip('角色状态', 4)
           this.tabChip('装备', 5)
+          this.tabChip('结局图鉴', 6)
         }
         .width('100%')
 
@@ -1498,6 +1602,8 @@ struct Index {
             rootStability: this.state.rootStability,
             history: this.state.history
           })
+        } else if (this.archiveTab === 6) {
+          this.endingGalleryTab()
         } else {
           this.characterTab()
         }
@@ -1544,6 +1650,54 @@ struct Index {
     .height('100%')
     .backgroundColor('#CC05040A')
     .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  endingGalleryTab() {
+    Column({ space: 8 }) {
+      Text('已解锁结局跨周目保留；未解锁以「？？？」隐藏。')
+        .fontSize(10)
+        .fontColor('#8E8471')
+        .width('100%')
+
+      Scroll() {
+        Column({ space: 8 }) {
+          ForEach(this.endingGalleryList(), (e: EndingGalleryItem) => {
+            this.endingGalleryCard(e)
+          }, (e: EndingGalleryItem) => e.kind)
+        }
+        .width('100%')
+      }
+      .layoutWeight(1)
+      .scrollBar(BarState.Auto)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  endingGalleryCard(e: EndingGalleryItem) {
+    Row({ space: 10 }) {
+      Text(this.isEndingUnlocked(e.kind) ? '●' : '○')
+        .fontSize(12)
+        .fontColor(this.isEndingUnlocked(e.kind) ? C_GOLD : '#5A4F42')
+      Column({ space: 3 }) {
+        Text(this.isEndingUnlocked(e.kind) ? e.name : '？？？')
+          .fontSize(14)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.isEndingUnlocked(e.kind) ? C_TEXT : '#5A4F42')
+        Text(this.isEndingUnlocked(e.kind) ? e.desc : '尚未抵达这条时间线')
+          .fontSize(10)
+          .fontColor(this.isEndingUnlocked(e.kind) ? '#8E8471' : '#5A4F42')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .padding(10)
+    .borderRadius(8)
+    .backgroundColor(this.isEndingUnlocked(e.kind) ? '#1C241F' : '#15120C')
+    .border({ width: 1, color: this.isEndingUnlocked(e.kind) ? C_GOLD_LIGHT : '#2A2118' })
   }
 
   @Builder

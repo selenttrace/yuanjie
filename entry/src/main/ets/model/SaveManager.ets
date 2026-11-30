@@ -5,6 +5,8 @@ import { restoreState } from './GameEngine';
 
 const STORE_NAME: string = 'yuanmu_experiment';
 const SAVE_KEY: string = 'game_state_v1';
+/** 跨周目结局图鉴：独立 key，重开新局不会被清掉 */
+const ENDINGS_KEY: string = 'unlocked_endings_v1';
 
 /**
  * 基于 Preferences 的本地存档：
@@ -72,6 +74,43 @@ export class SaveManager {
       await this.store.flush();
     } catch (error) {
       // 清理失败不阻断重新开始
+    }
+  }
+
+  /** 读取已解锁的结局（跨周目保留，重开不清理） */
+  async loadUnlockedEndings(): Promise<string[]> {
+    if (this.store === undefined) {
+      return [];
+    }
+    try {
+      const raw = await this.store.get(ENDINGS_KEY, '');
+      if (typeof raw === 'string' && raw.length > 0) {
+        const arr = JSON.parse(raw) as string[];
+        if (Array.isArray(arr)) {
+          return arr.filter(x => typeof x === 'string');
+        }
+      }
+    } catch (error) {
+      // 读取失败视为暂无记录
+    }
+    return [];
+  }
+
+  /** 记录一个新解锁的结局（去重） */
+  async addUnlockedEnding(kind: string): Promise<void> {
+    if (this.store === undefined || kind.length === 0) {
+      return;
+    }
+    const cur = await this.loadUnlockedEndings();
+    if (cur.indexOf(kind) >= 0) {
+      return;
+    }
+    cur.push(kind);
+    try {
+      await this.store.put(ENDINGS_KEY, JSON.stringify(cur));
+      await this.store.flush();
+    } catch (error) {
+      // 记录失败不影响游戏
     }
   }
 }

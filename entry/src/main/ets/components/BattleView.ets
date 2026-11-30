@@ -211,16 +211,56 @@ export struct BattleView {
   @Builder
   statusPanel() {
     Column({ space: 10 }) {
-      this.statRow('树神生命', this.treeHp, C_GOLD)
-      this.statRow('根基稳定', this.stability, C_TEAL)
-      this.statRow('三路防线', this.defense, C_EMBER_TEXT)
-      this.statRow('BOSS 蓄力', this.charge, '#A9705C')
+      // 神树生命大条（战斗焦点，生命低于一半时转红）
+      Column({ space: 5 }) {
+        Row() {
+          Text('神 树')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.treeHp < 50 ? C_EMBER_TEXT : C_GOLD)
+            .letterSpacing(1)
+          Blank()
+          Text(`${this.treeHp} / 100`)
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.treeHp < 50 ? C_EMBER_TEXT : C_GOLD)
+        }
+        .width('100%')
+
+        Stack({ alignContent: Alignment.Start }) {
+          Row()
+            .width('100%')
+            .height(10)
+            .borderRadius(5)
+            .backgroundColor('#221B13')
+          Row()
+            .width(`${this.clampValue(this.treeHp)}%`)
+            .height(10)
+            .borderRadius(5)
+            .backgroundColor(this.treeHp < 50 ? C_EMBER : C_GOLD)
+            .animation({ duration: 400, curve: Curve.EaseOut })
+        }
+        .width('100%')
+        .height(10)
+      }
+      .width('100%')
+
+      this.statRow('根基稳定', this.stability, this.stability <= 20 ? C_EMBER_TEXT : C_TEAL)
+      this.statRow('三路防线', this.defense, this.defense <= 25 ? C_EMBER : C_EMBER_TEXT)
+      this.statRow('BOSS 蓄力', this.charge, this.charge >= 75 ? C_EMBER_TEXT : '#A9705C')
+
+      if (this.charge >= 75) {
+        Text('⚠ 锯斧即将落下，下一击会重创神树')
+          .fontSize(10)
+          .fontColor(C_EMBER_TEXT)
+          .width('100%')
+      }
     }
     .width('100%')
     .padding(16)
     .borderRadius(10)
     .backgroundColor(C_CARD)
-    .border({ width: 1, color: C_LINE })
+    .border({ width: 1, color: this.treeHp < 50 ? '#5A3328' : C_LINE })
   }
 
   @Builder
