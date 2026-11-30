@@ -1,0 +1,11 @@
+{
+  "modelVersion": "6.26.4",
+  "name": "yuanmu_shushen",
+  "version": "1.0.0",
+  "description": "《原目》神目战纪·树神篇互动推演",
+  "main": "",
+  "author": "",
+  "license": "Apache-2.0",
+  "dependencies": {},
+  "devDependencies": {}
+}
