@@ -12,6 +12,8 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    // 加载内容前先锁定横屏，避免启动瞬间出现竖屏
+    this.tryLockLandscape(windowStage);
     windowStage.loadContent('pages/Index', (err: BusinessError) => {
       if (err.code) {
         hilog.error(DOMAIN, TAG, 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
@@ -20,6 +22,18 @@ export default class EntryAbility extends UIAbility {
       hilog.info(DOMAIN, TAG, 'Succeeded in loading the content.');
       this.applyImmersiveWindow(windowStage);
     });
+  }
+
+  /** 加载内容前尽早锁定横屏（与 applyImmersiveWindow 形成双保险） */
+  private tryLockLandscape(windowStage: window.WindowStage): void {
+    try {
+      const mainWindow: window.Window = windowStage.getMainWindowSync();
+      mainWindow.setPreferredOrientation(window.Orientation.LANDSCAPE).catch((e: BusinessError) => {
+        hilog.warn(DOMAIN, TAG, 'Early landscape lock failed: %{public}s', JSON.stringify(e));
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'Early landscape lock skipped: %{public}s', JSON.stringify(e));
+    }
   }
 
   private applyImmersiveWindow(windowStage: window.WindowStage): void {
