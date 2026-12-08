@@ -71,6 +71,10 @@ struct Index {
   @State floaters: Floater[] = [];
   /** 跨周目已解锁的结局 */
   @State unlockedEndings: string[] = [];
+  /** 背景图 Ken Burns 呼吸缩放 */
+  @State bgScale: number = 1.0;
+  /** 章节转场显示的幕标题（空串时不显示） */
+  @State chapterFlash: string = '';
 
   private started: boolean = false;
   private saveMgr: SaveManager = new SaveManager();
@@ -81,6 +85,10 @@ struct Index {
   private ambientPlayer: media.AVPlayer | null = null;
   private voicePlayer: media.AVPlayer | null = null;
   private floaterSeq: number = 0;
+  private bgTimer: number = -1;
+  private bgZoomIn: boolean = true;
+  private lastScene: string = '';
+  private chapterFlashTimer: number = -1;
 
   aboutToAppear(): void {
     this.initGame();
@@ -92,6 +100,10 @@ struct Index {
       this.tipTimer = -1;
     }
     this.clearTypeTimer();
+    if (this.bgTimer >= 0) {
+      clearTimeout(this.bgTimer);
+      this.bgTimer = -1;
+    }
     this.stopAndRelease(this.bgmPlayer);
     this.stopAndRelease(this.ambientPlayer);
     this.stopAndRelease(this.voicePlayer);
@@ -105,6 +117,7 @@ struct Index {
 
   /** 从后台回到前台时重新起播，避免热重载或切后台后停在半截 */
   onPageShow(): void {
+    this.startBgBreath();
     if (this.ready && this.screen === 'game') {
       this.startTyping();
     }
@@ -120,6 +133,7 @@ struct Index {
         if (saved !== null) {
           this.state = saved;
           this.node = requireNode(saved.nodeId);
+          this.lastScene = this.node.scene;
           this.markEndingUnlocked();
           this.saveAvailable = true;
           this.saveSummary = this.summaryOf(saved);
@@ -239,6 +253,7 @@ struct Index {
     this.state = nextState;
     this.node = requireNode(nextId);
     this.markEndingUnlocked();
+    this.checkChapterTransition();
     this.startTyping();
     this.saveSummary = this.summaryOf(nextState);
     this.flashSaveTip();
@@ -273,6 +288,7 @@ struct Index {
     this.pushFloaters(battleDeltas);
     this.node = requireNode(targetId);
     this.markEndingUnlocked();
+    this.checkChapterTransition();
     this.screen = 'game';
     this.startTyping();
     this.saveAvailable = true;
@@ -316,6 +332,40 @@ struct Index {
     if (kind.length > 0 && this.unlockedEndings.indexOf(kind) < 0) {
       this.unlockedEndings = this.unlockedEndings.concat([kind]);
       this.saveMgr.addUnlockedEnding(kind).catch(() => {});
+    }
+  }
+
+  /** 背景图缓慢缩放呼吸（Ken Burns 效果，增强电影感） */
+  private startBgBreath(): void {
+    if (this.bgTimer >= 0) {
+      return;
+    }
+    this.bgBreathStep();
+  }
+
+  private bgBreathStep(): void {
+    this.bgZoomIn = !this.bgZoomIn;
+    animateTo({ duration: 20000, curve: Curve.EaseInOut }, () => {
+      this.bgScale = this.bgZoomIn ? 1.07 : 1.0;
+    });
+    this.bgTimer = setTimeout(() => {
+      this.bgBreathStep();
+    }, 20000);
+  }
+
+  /** 幕切换时触发章节标题转场 */
+  private checkChapterTransition(): void {
+    const scene: string = this.node.scene;
+    if (scene.length > 0 && scene !== this.lastScene) {
+      this.lastScene = scene;
+      this.chapterFlash = scene;
+      if (this.chapterFlashTimer >= 0) {
+        clearTimeout(this.chapterFlashTimer);
+      }
+      this.chapterFlashTimer = setTimeout(() => {
+        this.chapterFlash = '';
+        this.chapterFlashTimer = -1;
+      }, 1600);
     }
   }
 
@@ -719,6 +769,7 @@ struct Index {
           .width('100%')
           .height('100%')
           .objectFit(ImageFit.Cover)
+          .scale({ x: this.bgScale, y: this.bgScale })
       } else {
         Column()
           .width('100%')
@@ -741,6 +792,22 @@ struct Index {
         this.battleScreen()
       } else {
         this.gameView()
+      }
+
+      // 章节转场层（幕切换时大字标题淡入淡出）
+      if (this.chapterFlash.length > 0) {
+        Column() {
+          Text(this.chapterFlash)
+            .fontSize(30)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(C_TEXT)
+            .letterSpacing(4)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor('#B3000000')
+        .transition(TransitionEffect.OPACITY.animation({ duration: 500 }))
       }
 
       // 数值变化飘字层（仅游戏进行中，短暂浮起后消失）
